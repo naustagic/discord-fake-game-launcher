@@ -273,21 +273,30 @@ doRedirect:
   FileWrite $7 "dfgl-temp"
   FileClose $7
 
+  ${GetParameters} $R9
   System::Call 'Kernel32::SetEnvironmentVariableW(t "TEMP", t "$6")'
   System::Call 'Kernel32::SetEnvironmentVariableW(t "TMP", t "$6")'
   System::Call 'Kernel32::SetEnvironmentVariableW(t "DFGL_TEMP_REDIRECTED", t "1")'
+  System::Call 'Kernel32::SetEnvironmentVariableW(t "DFGL_RELAUNCH_PID", t "$4")'
+  System::Call 'Kernel32::SetEnvironmentVariableW(t "DFGL_RELAUNCH_EXE", t "$EXEPATH")'
+  System::Call 'Kernel32::SetEnvironmentVariableW(t "DFGL_RELAUNCH_ARGS", t "$R9")'
+  System::Call 'Kernel32::SetEnvironmentVariableW(t "DFGL_RELAUNCH_DIR", t "$6")'
+  System::Call 'Kernel32::SetEnvironmentVariableW(t "DFGL_RELAUNCH_PARENT_DIR", t "$1:\DFGL-Setup-Temp")'
 
-  ${GetParameters} $R9
-  ExecWait '"$EXEPATH" $R9' $R8
-
-  ; Safe cleanup: only remove our uniquely marked subfolder
-  ${If} ${FileExists} "$6\.dfgl-setup-temp"
-    Delete "$6\.dfgl-setup-temp"
-    RMDir /r "$6"
-    RMDir "$1:\DFGL-Setup-Temp"
+  ; Parent must exit before child starts so Windows releases ALLOW_ONLY_ONE_INSTALLER_INSTANCE mutex
+  System::Call 'Shell32::ShellExecuteW(p 0, t "open", t "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe", t "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -Command Wait-Process -Id ([int]$$env:DFGL_RELAUNCH_PID) -ErrorAction SilentlyContinue; if ([string]::IsNullOrWhiteSpace($$env:DFGL_RELAUNCH_ARGS)) { Start-Process -FilePath $$env:DFGL_RELAUNCH_EXE -Wait } else { Start-Process -FilePath $$env:DFGL_RELAUNCH_EXE -ArgumentList $$env:DFGL_RELAUNCH_ARGS -Wait }; if ($$env:DFGL_RELAUNCH_DIR -and (Test-Path (Join-Path $$env:DFGL_RELAUNCH_DIR $\'.dfgl-setup-temp$\'))) { Remove-Item -LiteralPath $$env:DFGL_RELAUNCH_DIR -Recurse -Force -ErrorAction SilentlyContinue; if ($$env:DFGL_RELAUNCH_PARENT_DIR -and (Test-Path $$env:DFGL_RELAUNCH_PARENT_DIR) -and ((Get-ChildItem -LiteralPath $$env:DFGL_RELAUNCH_PARENT_DIR -Force | Measure-Object).Count -eq 0)) { Remove-Item -LiteralPath $$env:DFGL_RELAUNCH_PARENT_DIR -Force -ErrorAction SilentlyContinue } }", t "", i 0) p .r0'
+  System::Int64Op $0 <= 32
+  Pop $R8
+  ${If} $R8 == 1
+    ${If} ${FileExists} "$6\.dfgl-setup-temp"
+      Delete "$6\.dfgl-setup-temp"
+      RMDir /r "$6"
+      RMDir "$1:\DFGL-Setup-Temp"
+    ${EndIf}
+    SetErrorLevel 2
+    Abort
   ${EndIf}
 
-  SetErrorLevel $R8
   Quit
 !endif
 
