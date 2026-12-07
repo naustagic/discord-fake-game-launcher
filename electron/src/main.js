@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, Tray, Menu, nativeImage, screen } = require('electron');
 const { autoUpdater } = require('electron-updater');
 const path = require('path');
 const fs = require('fs');
@@ -10,8 +10,54 @@ const { buildPool, createRandomController } = require('./random-mode');
 const { matchPopularGames } = require('./popular-games');
 const { mergeGamesIntoLibrary, isStaleCopy } = require('./library');
 const { createIconResolver } = require('./game-icons');
+const { pathToFileURL } = require('url');
+const { matchesGameQuery, gameSearchKey } = require('./search');
+const { isRecognizedDatabaseGame } = require('./random-mode');
+const {
+  SPLASH_MIN_VISIBLE_MS,
+  SPLASH_MAX_WAIT_MS,
+  SPLASH_FADE_OUT_MS,
+  SPLASH_COMPLETE_HOLD_MS,
+  shouldShowSplash,
+  formatAppVersion,
+  computeAlignedBounds,
+  computeMosaicGrid,
+  createSplashLifecycle,
+  selectSplashGames,
+  buildSplashTiles,
+  resolveIconsWithRetry
+} = require('./splash-logic');
+const I18N = require('./renderer/i18n.js');
 
 const DISCORD_DETECTABLE_URL = 'https://discord.com/api/applications/detectable';
+
+let runningProcesses = new Map();
+
+function killRunningGamesSafely() {
+  try {
+    for (const [gameKey, proc] of [...runningProcesses.entries()]) {
+      try { proc?.kill(); } catch { /* ignore */ }
+      runningProcesses.delete(gameKey);
+    }
+  } catch { /* ignore */ }
+}
+
+process.on('uncaughtException', (err) => {
+  console.error('uncaughtException:', err);
+  killRunningGamesSafely();
+  app.exit(1);
+});
+
+process.on('unhandledRejection', (reason) => {
+  console.error('unhandledRejection:', reason);
+});
+
+const gotTheSingleInstanceLock = app.requestSingleInstanceLock();
+
+if (!gotTheSingleInstanceLock) {
+  app.quit();
+  return;
+}
 
 // Language of the fake game window (pt-BR / en / es). The app window tells us its language.
 function normalizeUiLanguage(value) {
@@ -52,7 +98,8 @@ function getUserDataPaths() {
     userData,
     myGamesPath: path.join(userData, 'myGames.json'),
     gameListPath: path.join(userData, 'gamelist.json'),
-    gamesRoot: path.join(userData, 'games')
+    gamesRoot: path.join(userData, 'games'),
+    settingsPath: path.join(userData, 'settings.json')
   };
 }
 
@@ -113,7 +160,8 @@ function toDatabaseGames(detectableApps) {
       isLauncher: Boolean(bestExe?.is_launcher),
       usesNewDetection: !bestExe || !bestExe.name, // <-- FLAG FOR FRONTEND
       exes: win32Exes,
-      _nameLower: String(appEntry.name).toLowerCase()
+      _nameLower: String(appEntry.name).toLowerCase(),
+      _searchKey: gameSearchKey(String(appEntry.name), exeName)
     });
   }
 
@@ -146,46 +194,55 @@ async function loadDatabaseCache(gameListPath) {
   }
 }
 
-function pageDatabaseGames({ filter, offset, limit }) {
-  const term = String(filter || '').trim().toLowerCase();
+function pageDatabaseGames({ filter, offset, limit, recognizedOnly }) {
+  const term = String(filter || '').trim();
   const start = Number.isFinite(offset) ? Math.max(0, offset) : 0;
   const pageSize = Number.isFinite(limit) ? Math.min(500, Math.max(1, limit)) : 200;
+  const onlyRecognized = recognizedOnly === true;
 
   const items = [];
-  let matchIndex = 0;
-  let hasMore = false;
+  let totalMatches = 0;
 
   const games = databaseCache.games;
+  const total = games.length;
+  let recognizedTotal = 0;
+  let totalRecognized = 0;
 
-  for (let i = 0; i < games.length; i++) {
+  for (let i = 0; i < total; i++) {
     const g = games[i];
-    if (term && !g._nameLower.includes(term)) continue;
+    const recognized = isRecognizedDatabaseGame(g);
+    if (recognized) totalRecognized++;
 
-    if (matchIndex >= start && items.length < pageSize) {
+    if (onlyRecognized && !recognized) continue;
+    if (term && !matchesGameQuery(g, term)) continue;
+
+    if (totalMatches >= start && items.length < pageSize) {
       // Strip internal fields before crossing IPC boundary
       items.push({
         id: g.id,
         name: g.name,
         exe: g.exe,
         isLauncher: g.isLauncher,
-        usesNewDetection: g.usesNewDetection // <-- SEND TO FRONTEND
+        usesNewDetection: g.usesNewDetection, // <-- SEND TO FRONTEND
+        recognized
       });
     }
 
-    matchIndex++;
-
-    // Determine whether there is at least one more match beyond this page
-    if (items.length >= pageSize && matchIndex > start + pageSize) {
-      hasMore = true;
-      break;
-    }
+    totalMatches++;
+    if (recognized) recognizedTotal++;
   }
+
+  const hasMore = start + items.length < totalMatches;
 
   return {
     items,
     offset: start,
     limit: pageSize,
-    hasMore
+    hasMore,
+    total,
+    totalMatches,
+    recognizedTotal,
+    totalRecognized
   };
 }
 
@@ -350,7 +407,312 @@ async function ensureFakeExeForGame(game, paths) {
 }
 
 let mainWindow = null;
-let runningProcesses = new Map();
+let splashWindow = null;
+let splashLifecycle = null;
+let splashTickTimer = null;
+let splashFadeTimer = null;
+let alignedBounds = null;
+let mainWindowReady = false;
+let tray = null;
+let quitting = false;
+
+const DEFAULT_SETTINGS = { startWithWindows: false };
+const startHiddenToTray = process.argv.includes('--minimized') || process.argv.includes('--start-minimized');
+const isPortable = Boolean(process.env.PORTABLE_EXECUTABLE_FILE || process.env.PORTABLE_EXECUTABLE_DIR);
+let showMainWhenReady = !startHiddenToTray;
+
+function clearSplashTimers() {
+  if (splashTickTimer) {
+    clearInterval(splashTickTimer);
+    splashTickTimer = null;
+  }
+  if (splashFadeTimer) {
+    clearInterval(splashFadeTimer);
+    splashFadeTimer = null;
+  }
+}
+
+function destroySplashWindow() {
+  clearSplashTimers();
+  if (splashWindow && !splashWindow.isDestroyed()) {
+    try { splashWindow.close(); } catch { /* ignore */ }
+  }
+  splashWindow = null;
+}
+
+function closeSplashWindow() {
+  if (splashLifecycle) {
+    const lc = splashLifecycle;
+    splashLifecycle = null;
+    lc.forceClose();
+    return;
+  }
+  destroySplashWindow();
+}
+
+function pushSplashProgress(pct) {
+  if (!splashWindow || splashWindow.isDestroyed()) return;
+  const wc = splashWindow.webContents;
+  if (!wc || wc.isDestroyed()) return;
+  const safePct = Math.max(0, Math.min(100, Math.round(Number(pct) || 0)));
+  wc.executeJavaScript(`window.__setSplashProgress && window.__setSplashProgress(${safePct})`).catch(() => {});
+}
+
+function revealMainWindowIfWanted() {
+  if (!showMainWhenReady || !mainWindow || mainWindow.isDestroyed()) return;
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  if (!mainWindow.isVisible()) mainWindow.show();
+  mainWindow.focus();
+}
+
+function startSplashFadeOut() {
+  clearSplashTimers();
+  // Reveal mainWindow behind the alwaysOnTop splash so there is zero white/black flash.
+  revealMainWindowIfWanted();
+  if (!splashWindow || splashWindow.isDestroyed()) return;
+  const wc = splashWindow.webContents;
+  if (wc && !wc.isDestroyed()) {
+    wc.executeJavaScript('window.__startSplashFadeOut && window.__startSplashFadeOut()').catch(() => {});
+  }
+  // Smooth native window opacity fade for the final handoff
+  const start = Date.now();
+  splashFadeTimer = setInterval(() => {
+    if (!splashWindow || splashWindow.isDestroyed()) {
+      clearSplashTimers();
+      return;
+    }
+    const t = Math.min(1, (Date.now() - start) / SPLASH_FADE_OUT_MS);
+    try { splashWindow.setOpacity(Math.max(0, 1 - t)); } catch { /* ignore */ }
+    if (t >= 1) {
+      clearSplashTimers();
+    }
+  }, 30);
+}
+
+async function getSplashDetectableApps() {
+  const paths = getUserDataPaths();
+  if (fs.existsSync(paths.gameListPath)) {
+    const data = await readJsonIfExists(paths.gameListPath, []);
+    if (Array.isArray(data) && data.length > 0) return data;
+  }
+  const seedCandidates = [];
+  if (app.isPackaged) seedCandidates.push(path.join(process.resourcesPath, 'dummygame', 'gamelist.seed.json'));
+  seedCandidates.push(path.resolve(app.getAppPath(), 'build-resources', 'dummygame', 'gamelist.seed.json'));
+  for (const candidate of seedCandidates) {
+    if (fs.existsSync(candidate)) {
+      const data = await readJsonIfExists(candidate, []);
+      if (Array.isArray(data) && data.length > 0) return data;
+    }
+  }
+  return [];
+}
+
+function prefetchSplashIcons(games, cacheDir) {
+  if (!Array.isArray(games) || games.length === 0) return;
+  resolveIconsWithRetry({
+    games,
+    targetCount: 40,
+    concurrency: 6,
+    maxAttempts: 3,
+    baseDelayMs: 150,
+    fetchIconBuffer: async (g) => {
+      const dest = path.join(cacheDir, `${g.id}.png`);
+      if (fs.existsSync(dest)) {
+        const existing = await fsp.readFile(dest);
+        if (existing.length > 0) return existing;
+      }
+      const url = g.url || await withTimeout(iconResolver.resolve(g.id), 1500);
+      if (!url) return null;
+      const hiResUrl = url.replace(/size=\d+/, 'size=256');
+      const res = await fetch(hiResUrl, {
+        headers: { 'User-Agent': 'DiscordFakeGameLauncherUI/0.1.0' },
+        signal: AbortSignal.timeout(1500)
+      });
+      if (!res.ok) return null;
+      const buf = Buffer.from(await res.arrayBuffer());
+      if (buf.length > 0) {
+        ensureDirSync(cacheDir);
+        await fsp.writeFile(dest, buf);
+        return buf;
+      }
+      return null;
+    }
+  }).catch(() => { /* best effort cache */ });
+}
+
+async function createSplashWindow(bounds) {
+  if (!shouldShowSplash({ argv: process.argv, isPortable })) return;
+  try {
+    splashLifecycle = createSplashLifecycle({
+      minVisibleMs: SPLASH_MIN_VISIBLE_MS,
+      maxWaitMs: SPLASH_MAX_WAIT_MS,
+      completeHoldMs: SPLASH_COMPLETE_HOLD_MS,
+      fadeOutMs: SPLASH_FADE_OUT_MS,
+      onProgress: (pct) => pushSplashProgress(pct),
+      onFadeOut: () => startSplashFadeOut(),
+      onClose: () => {
+        destroySplashWindow();
+        revealMainWindowIfWanted();
+      }
+    });
+
+    const cacheDir = path.join(app.getPath('userData'), 'splash-icon-cache');
+    const apps = await getSplashDetectableApps();
+    const grid = computeMosaicGrid(bounds.width, bounds.height);
+    const games = selectSplashGames(apps, { count: Math.max(56, grid.totalTiles + 16) });
+    const cachedSources = new Map();
+    for (const g of games) {
+      const cachedFile = path.join(cacheDir, `${g.id}.png`);
+      if (fs.existsSync(cachedFile)) {
+        cachedSources.set(g.id, pathToFileURL(cachedFile).href);
+      }
+    }
+    prefetchSplashIcons(games, cacheDir);
+    splashLifecycle?.setStage('icons-ready');
+
+    const tiles = buildSplashTiles({ games, cachedSources, totalTiles: grid.totalTiles });
+    const hasCachedIcons = tiles.some(t => t.kind === 'image');
+
+    const winOpts = {
+      width: bounds.width,
+      height: bounds.height,
+      frame: false,
+      resizable: false,
+      alwaysOnTop: true,
+      skipTaskbar: true,
+      show: false,
+      backgroundColor: '#141526',
+      icon: path.join(__dirname, 'assets', 'icon.png'),
+      webPreferences: {
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true
+      }
+    };
+    if (Number.isFinite(bounds.x) && Number.isFinite(bounds.y)) {
+      winOpts.x = bounds.x;
+      winOpts.y = bounds.y;
+    }
+
+    splashWindow = new BrowserWindow(winOpts);
+
+    splashWindow.once('ready-to-show', () => {
+      if (!splashWindow || splashWindow.isDestroyed()) return;
+      splashWindow.show();
+      splashLifecycle?.markVisible();
+      splashTickTimer = setInterval(() => splashLifecycle?.tick(), 180);
+      splashTickTimer.unref?.();
+    });
+
+    splashWindow.on('closed', () => {
+      clearSplashTimers();
+      splashWindow = null;
+    });
+
+    splashWindow.webContents.on('did-fail-load', () => {
+      closeSplashWindow();
+    });
+
+    splashWindow.webContents.on('render-process-gone', () => {
+      closeSplashWindow();
+    });
+
+    const query = {
+      v: formatAppVersion(app.getVersion()),
+      cols: String(grid.cols),
+      rows: String(grid.rows),
+      p: String(splashLifecycle?.getState().progress || 10)
+    };
+    if (hasCachedIcons) {
+      query.tiles = JSON.stringify(tiles);
+    }
+
+    await splashWindow.loadFile(path.join(__dirname, 'renderer', 'splash.html'), { query });
+  } catch (err) {
+    console.error('splash error:', err);
+    closeSplashWindow();
+  }
+}
+
+async function readSettings() {
+  const settings = await readJsonIfExists(getUserDataPaths().settingsPath, {});
+  return { ...DEFAULT_SETTINGS, ...(settings && typeof settings === 'object' ? settings : {}) };
+}
+
+async function writeSettings(settings) {
+  const settingsPath = getUserDataPaths().settingsPath;
+  ensureDirSync(path.dirname(settingsPath));
+  await writeJson(settingsPath, settings);
+}
+
+function applyLoginItemSettings(enabled) {
+  try {
+    app.setLoginItemSettings({ openAtLogin: enabled === true, args: enabled === true ? ['--minimized'] : [] });
+  } catch { /* ignore */ }
+}
+
+function safeSend(channel, payload) {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  const wc = mainWindow.webContents;
+  if (!wc || wc.isDestroyed()) return;
+  wc.send(channel, payload);
+}
+
+function showWindow() {
+  showMainWhenReady = true;
+  if (!mainWindow || mainWindow.isDestroyed() || !mainWindowReady) return;
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  if (!mainWindow.isVisible()) mainWindow.show();
+  mainWindow.focus();
+}
+
+function hideToTray() {
+  if (mainWindow && tray) mainWindow.hide();
+  else mainWindow?.minimize();
+}
+
+function toggleWindow() {
+  if (!mainWindow) return;
+  if (mainWindow.isVisible() && mainWindow.isFocused()) hideToTray();
+  else showWindow();
+}
+
+function quitApp() {
+  quitting = true;
+  app.quit();
+}
+
+function trayLabel(key) {
+  return I18N.translate(getUiLanguage(), key);
+}
+
+function rebuildTrayMenu() {
+  if (!tray) return;
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: trayLabel('tray.open'), click: () => showWindow() },
+    { type: 'separator' },
+    { label: trayLabel('tray.quit'), click: () => quitApp() }
+  ]));
+}
+
+function createTray() {
+  if (tray) return;
+  let icon = null;
+  try {
+    const img = nativeImage.createFromPath(path.join(__dirname, 'assets', 'icon.png'));
+    if (img && !img.isEmpty()) icon = img;
+  } catch { icon = null; }
+  try {
+    tray = new Tray(icon || nativeImage.createEmpty());
+  } catch {
+    tray = null;
+    return;
+  }
+  tray.setToolTip('Discord Fake Game Launcher');
+  rebuildTrayMenu();
+  tray.on('click', () => toggleWindow());
+  tray.on('double-click', () => showWindow());
+}
 
 let pendingUpdateInfo = null;
 
@@ -397,7 +759,7 @@ function setupAutoUpdater() {
       releaseNotes: coerceReleaseNotesToText(info?.releaseNotes)
     };
 
-    mainWindow?.webContents.send('update/available', pendingUpdatePayload);
+    safeSend('update/available', pendingUpdatePayload);
   });
 
   autoUpdater.on('update-not-available', () => {
@@ -407,11 +769,11 @@ function setupAutoUpdater() {
 
   autoUpdater.on('error', (err) => {
     updateDownloading = false;
-    mainWindow?.webContents.send('update/error', { message: String(err?.message || err || 'Unknown error') });
+    safeSend('update/error', { message: String(err?.message || err || 'Unknown error') });
   });
 
   autoUpdater.on('download-progress', (progress) => {
-    mainWindow?.webContents.send('update/progress', {
+    safeSend('update/progress', {
       percent: Number(progress?.percent) || 0,
       transferred: Number(progress?.transferred) || 0,
       total: Number(progress?.total) || 0,
@@ -421,7 +783,7 @@ function setupAutoUpdater() {
 
   autoUpdater.on('update-downloaded', () => {
     updateDownloading = false;
-    mainWindow?.webContents.send('update/downloaded');
+    safeSend('update/downloaded');
   });
 }
 
@@ -439,7 +801,7 @@ async function checkForUpdatesNow({ silent = false } = {}) {
   } catch (e) {
     const message = String(e?.message || e || 'Unknown error');
     // Background checks stay quiet when the user is offline; manual checks report the problem.
-    if (!silent) mainWindow?.webContents.send('update/error', { message });
+    if (!silent) safeSend('update/error', { message });
     return { ok: false, error: message };
   }
 }
@@ -455,13 +817,14 @@ async function maybeCheckForUpdates() {
 }
 
 
-async function createWindow() {
-  mainWindow = new BrowserWindow({
-    width: 1100,
-    height: 700,
-    minWidth: 900,
-    minHeight: 600,
+async function createWindow(bounds) {
+  const winOpts = {
+    width: bounds?.width || 1100,
+    height: bounds?.height || 700,
+    minWidth: Math.min(900, bounds?.width || 900),
+    minHeight: Math.min(600, bounds?.height || 600),
     frame: false,
+    show: false,
     backgroundColor: '#141526',
     icon: path.join(__dirname, 'assets', 'icon.png'),
     webPreferences: {
@@ -469,6 +832,50 @@ async function createWindow() {
       contextIsolation: true,
       nodeIntegration: false
     }
+  };
+  if (bounds && Number.isFinite(bounds.x) && Number.isFinite(bounds.y)) {
+    winOpts.x = bounds.x;
+    winOpts.y = bounds.y;
+  }
+
+  mainWindow = new BrowserWindow(winOpts);
+  splashLifecycle?.setStage('window-created');
+
+  mainWindowReady = false;
+  mainWindow.webContents.once('did-finish-load', () => {
+    splashLifecycle?.setStage('did-finish-load');
+  });
+
+  mainWindow.once('ready-to-show', () => {
+    mainWindowReady = true;
+    if (splashLifecycle) {
+      splashLifecycle.markMainReady();
+    } else {
+      revealMainWindowIfWanted();
+    }
+  });
+
+  mainWindow.on('closed', () => {
+    mainWindowReady = false;
+    mainWindow = null;
+  });
+
+  mainWindow.webContents.on('did-fail-load', (_evt, _code, _desc, _url, isMainFrame) => {
+    if (!isMainFrame) return;
+    mainWindowReady = true;
+    closeSplashWindow();
+    revealMainWindowIfWanted();
+  });
+
+  mainWindow.webContents.on('render-process-gone', () => {
+    mainWindowReady = true;
+    closeSplashWindow();
+  });
+
+  mainWindow.on('minimize', (event) => {
+    if (!tray) return;
+    event.preventDefault();
+    hideToTray();
   });
 
   // Links in release notes open in the default browser, never inside the app window.
@@ -480,20 +887,46 @@ async function createWindow() {
     if (!url.startsWith('file:')) event.preventDefault();
   });
 
-  await mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+  try {
+    await mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+  } catch (err) {
+    closeSplashWindow();
+    throw err;
+  }
 }
 
+app.on('second-instance', () => {
+  showWindow();
+});
+
 app.whenReady().then(async () => {
-  await createWindow();
+  const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+  alignedBounds = computeAlignedBounds({ workArea: display.workArea, targetWidth: 1100, targetHeight: 700, margin: 48 });
+
+  await createSplashWindow(alignedBounds);
+  await createWindow(alignedBounds);
+  createTray();
+
+  try {
+    const settings = await readSettings();
+    applyLoginItemSettings(settings.startWithWindows === true);
+  } catch { /* ignore */ }
 
   // Check for updates (packaged builds only)
   await maybeCheckForUpdates();
 
   app.on('activate', async () => {
     if (BrowserWindow.getAllWindows().length === 0) {
-      await createWindow();
+      await createWindow(alignedBounds);
+    } else {
+      showWindow();
     }
   });
+}).catch((err) => {
+  console.error('app.whenReady error:', err);
+  closeSplashWindow();
+  killRunningGamesSafely();
+  app.exit(1);
 });
 
 app.on('window-all-closed', () => {
@@ -501,11 +934,26 @@ app.on('window-all-closed', () => {
 });
 
 ipcMain.handle('app/window/minimize', () => {
-  mainWindow?.minimize();
+  hideToTray();
 });
 
 ipcMain.handle('app/window/close', () => {
+  quitting = true;
   mainWindow?.close();
+  app.quit();
+});
+
+ipcMain.handle('app/getStartWithWindows', async () => {
+  const settings = await readSettings();
+  return settings.startWithWindows === true;
+});
+
+ipcMain.handle('app/setStartWithWindows', async (_evt, enabled) => {
+  const settings = await readSettings();
+  settings.startWithWindows = enabled === true;
+  await writeSettings(settings);
+  applyLoginItemSettings(settings.startWithWindows);
+  return { ok: true, startWithWindows: settings.startWithWindows };
 });
 
 // A snapshot of Discord's list can be bundled with the installer at build time
@@ -549,14 +997,14 @@ ipcMain.handle('launcher/syncGameList', async () => {
   return { ...result, gameListPath: paths.gameListPath };
 });
 
-ipcMain.handle('launcher/getDatabaseGames', async (_evt, { filter, offset, limit } = {}) => {
+ipcMain.handle('launcher/getDatabaseGames', async (_evt, { filter, offset, limit, recognizedOnly } = {}) => {
   const paths = getUserDataPaths();
 
   if (!databaseCache.loaded || databaseCache.gameListPath !== paths.gameListPath) {
     await loadDatabaseCache(paths.gameListPath);
   }
 
-  return pageDatabaseGames({ filter, offset, limit });
+  return pageDatabaseGames({ filter, offset, limit, recognizedOnly });
 });
 
 ipcMain.handle('launcher/getMyGames', async () => {
@@ -701,7 +1149,7 @@ ipcMain.handle('launcher/selectGame', async (_evt, game) => {
 
 function notifyGameExited(gameKey, game) {
   randomController.notifyExited(gameKey);
-  mainWindow?.webContents.send('launcher/gameExited', {
+  safeSend('launcher/gameExited', {
     gameKey,
     appId: String(game?.appId || ''),
     exe: String(game?.exe || ''),
@@ -834,7 +1282,7 @@ const randomController = createRandomController({
   },
   getRunningKeys: () => new Set(runningProcesses.keys()),
   onChange: (status) => {
-    mainWindow?.webContents.send('random/changed', status);
+    safeSend('random/changed', status);
   }
 });
 
@@ -860,11 +1308,25 @@ ipcMain.handle('random/poolSize', async (_evt, { source } = {}) => {
 });
 
 app.on('before-quit', () => {
+  quitting = true;
+  closeSplashWindow();
   // Random mode ends with the app: kill the process it started so it does not linger.
   const game = randomController.dispose();
-  if (!game) return;
-  const proc = runningProcesses.get(makeGameKey(game));
-  try { proc?.kill(); } catch { /* ignore */ }
+  if (game) {
+    const proc = runningProcesses.get(makeGameKey(game));
+    try { proc?.kill(); } catch { /* ignore */ }
+  }
+  // No fake game process is left running after the app quits completely.
+  for (const [gameKey, proc] of [...runningProcesses.entries()]) {
+    try { proc?.kill(); } catch { /* ignore */ }
+    runningProcesses.delete(gameKey);
+  }
+  try { tray?.destroy(); } catch { /* ignore */ }
+  tray = null;
+});
+
+app.on('will-quit', () => {
+  closeSplashWindow();
 });
 
 // ───────────────────────────────────────────────────────────
@@ -1003,6 +1465,7 @@ ipcMain.handle('app/getVersion', () => app.getVersion());
 
 ipcMain.handle('app/setLanguage', (_evt, language) => {
   uiLanguage = normalizeUiLanguage(language);
+  rebuildTrayMenu();
   return uiLanguage;
 });
 
@@ -1030,6 +1493,7 @@ ipcMain.handle('update/install', async () => {
 ipcMain.handle('update/quitAndInstall', async () => {
   if (!app.isPackaged) return { ok: false, error: 'Not packaged.' };
   try {
+    closeSplashWindow();
     autoUpdater.quitAndInstall(true, true);
     return { ok: true };
   } catch (e) {

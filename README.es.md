@@ -17,6 +17,8 @@ vez y puedes cambiarlo en cualquier momento con el selector de idioma de la barr
 
 **Desarrollador:** saralapia
 
+![Pantalla de splash de Discord Fake Game Launcher](docs/images/splash.png)
+
 ## Contenido
 
 - [Cómo funciona](#cómo-funciona)
@@ -26,8 +28,11 @@ vez y puedes cambiarlo en cualquier momento con el selector de idioma de la barr
 - [Añadir paquete de juegos populares](#añadir-paquete-de-juegos-populares)
 - [Añadir TODOS los juegos reconocidos](#añadir-todos-los-juegos-reconocidos)
 - [Iconos de los juegos](#iconos-de-los-juegos)
+- [Pantalla de splash e inicio](#pantalla-de-splash-e-inicio)
+- [Requisitos de espacio y archivos temporales](#requisitos-de-espacio-y-archivos-temporales)
 - [Ventana del juego falso](#ventana-del-juego-falso)
 - [Compilar](#compilar)
+- [Cómo actualizar el arte de la splash](#cómo-actualizar-el-arte-de-la-splash)
 - [Publicar una nueva versión](#publicar-una-nueva-versión)
 - [Créditos](#créditos)
 
@@ -48,13 +53,14 @@ raíz, y como **juego falso** cuando se ejecuta desde una subcarpeta dentro de `
 
 ## Características
 
-- Busca en la lista completa de juegos detectables de Discord y añádelos a tu biblioteca.
+- Busca en la lista completa de juegos detectables de Discord (con búsqueda sin acentos, acrónimos, tolerancia a errores tipográficos y búsqueda por ejecutable/ID) y añádelos a tu biblioteca.
 - Inicia varios juegos falsos a la vez, marca favoritos y crea accesos directos en el escritorio.
 - **Añade TODOS los juegos reconocidos** con un clic, o el **paquete de juegos populares**.
 - **Modo aleatorio**: alterna entre juegos aleatorios cada X minutos.
-- **Iconos** de los juegos desde Discord, en la lista, en la cabecera de detalles y en la ventana de añadir
-  juego.
+- **Iconos** de los juegos desde Discord, en la lista, en la cabecera de detalles, en la ventana de añadir juego y en la pantalla de splash.
 - Cada juego falso abre una ventanita con el tema de la app (necesaria para que Discord lo reconozca) y el icono del juego; cerrarla pide confirmación.
+- **Bandeja del sistema (tray) e inicio**: minimizar a la bandeja, opción "Iniciar con Windows" (`--minimized` inicia directamente en la bandeja sin mostrar la splash) y bloqueo de instancia única que enfoca la ventana existente al volver a abrir.
+- **Cierre seguro e instalador**: los errores no capturados detienen los juegos falsos en ejecución antes de salir, `safeSend` protege ventanas cerradas y el instalador NSIS corrige rutas inválidas guardadas en el registro (como `C:\Program` -> `$PROGRAMFILES64\Discord Fake Game Launcher`) además de cerrar instancias en la bandeja al actualizar encima.
 - Interfaz oscura y moderna en **pt-BR, en y es**.
 - **Aviso automático de actualización**: cuando publicas una nueva versión, los usuarios son avisados y
   actualizan con un clic.
@@ -143,9 +149,33 @@ otro.
 ## Iconos de los juegos
 
 Los juegos muestran su icono de Discord en la barra lateral, en la cabecera de detalles y en la ventana de
-añadir juego. Los iconos se cargan desde la CDN de Discord solo para los juegos que están en pantalla y se
+añadir juego. Los iconos de la biblioteca se cargan desde la CDN de Discord solo para los juegos que están en pantalla y se
 guardan solo en memoria, nada se guarda en el disco. Si un juego no tiene icono (o estás sin conexión), se
 muestra su primera letra.
+
+> [!NOTE]
+> Los iconos y logotipos de juegos mostrados en la interfaz o en la pantalla de splash pertenecen a sus respectivos propietarios de derechos de autor y marcas.
+
+## Pantalla de splash e inicio
+
+- **Versión instalada y dev (`npm start`)**: abre una ventana de splash sin bordes alineada con la ventana principal (`1100x700`, ajustada en pantallas pequeñas), con mosaico de juegos populares, barra de progreso determinada, fade-in/fade-out suaves, `Dev: SaraLapia` y versión dinámica (`app.getVersion()`).
+- **Tiempo mínimo y seguridad**: permanece visible al menos `4500 ms` (`SPLASH_MIN_VISIBLE_MS`) mientras la ventana principal carga en paralelo, con tiempo límite de seguridad de `20 s` y cierre inmediato si falla la carga.
+- **Sin conexión y caché**: en la primera apertura usa el fondo empaquetado (`splash-bg.jpg`), mientras las búsquedas en segundo plano guardan los iconos en `%APPDATA%/discord-fake-game-launcher-ui/splash-icon-cache` para los siguientes inicios.
+- **Versión portable**: el wrapper NSIS muestra `build/splash.bmp` durante la extracción y Electron omite la splash HTML para evitar mostrar dos splashes seguidos.
+- **Bandeja e instancia única**: iniciar con `--minimized` / `--start-minimized` omite la splash y arranca en la bandeja; abrir una segunda instancia enfoca la ventana existente cuando está lista.
+
+## Requisitos de espacio y archivos temporales
+
+- **Espacio necesario**:
+  - **Instalador (`Setup.exe`)**: ~420,0 MB libres en la unidad de `TEMP` (`app-64.7z` + extracción temporal) y ~333,0 MB en la unidad de destino.
+  - **Instalador inteligente**: en instalaciones nuevas, una pantalla de unidades muestra todos los discos fijos con su espacio libre (`MB`/`GB`) antes de la carpeta. Si la unidad de `TEMP` tiene poco espacio, el instalador pide confirmación para usar temporalmente otra unidad fija con permisos de escritura (`<Unidad>:\DFGL-Setup-Temp\<id>`) y borra todo al finalizar.
+  - **Paquete `.zip`**: se extrae una sola vez directamente en cualquier unidad sin usar `TEMP` de Windows.
+  - **Portable (`.exe`)**: usa la carpeta `TEMP` de Windows en cada inicio (pico de ~615 MB libres en `TEMP`).
+- **Datos de la app**: biblioteca, configuración y caché de iconos permanecen siempre en `%APPDATA%/discord-fake-game-launcher-ui` (ruta estable en instalado y portable; conserva un mínimo libre en `C:` para escrituras).
+- **Avanzado (Portable con `C:` lleno)**: redirige `TEMP` y `TMP` a otra unidad antes de abrir el `.exe` portable:
+  - PowerShell: `$env:TEMP="D:\Temp"; $env:TMP="D:\Temp"; .\Discord-Fake-Game-Launcher-0.1.0-portable.exe`
+  - CMD: `set TEMP=D:\Temp && set TMP=D:\Temp && Discord-Fake-Game-Launcher-0.1.0-portable.exe`
+- **Limpieza de restos**: si el portable o el instalador se cierran a la fuerza o se interrumpen durante la extracción, pueden quedar carpetas `ns*.tmp` en `%TEMP%`. Con la app, el instalador y el portable cerrados, puedes borrar carpetas `ns*.tmp` antiguas de `%TEMP%` de forma segura.
 
 ## Ventana del juego falso
 
@@ -187,7 +217,19 @@ dotnet build ./src/DummyGame/DummyGame.csproj -c Release
 El instalador se creará en `electron/dist/`.
 
 El workflow **.NET Build** (`.github/workflows/dotnet.yml`) hace todo esto en cada push y sube el
-instalador como artefacto.
+instalador como artefacto. Durante `npm run dist`, `electron/scripts/generate-splash-bmp.js` estampa la
+versión actual de `package.json` sobre `electron/build/splash-bg.bmp` en Node puro (sin red ni Electron en CI),
+con respaldo automático en Node puro si falta el BMP base.
+
+## Cómo actualizar el arte de la splash
+
+Para actualizar localmente `electron/build/splash-bg.bmp` y `electron/src/assets/splash-bg.jpg` con los iconos
+más recientes de los juegos populares de Discord:
+
+```bash
+cd electron
+npm run splash:generate
+```
 
 ## Publicar una nueva versión
 

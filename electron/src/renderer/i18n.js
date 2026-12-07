@@ -139,7 +139,17 @@
       'log.randomMinutes': 'Random mode: enter a number of minutes between 1 and 1440.',
       'log.randomCouldNotStart': 'Random mode: {error}',
       'log.randomError': 'Random mode error: {error}',
-      'log.randomCannotStart': 'could not start'
+      'log.randomCannotStart': 'could not start',
+
+      'app.startWithWindows': 'Start with Windows',
+      'app.startWithWindowsTitle': 'Launch minimized to the system tray when Windows starts',
+      'tray.open': 'Open',
+      'tray.quit': 'Quit completely',
+      'sidebar.discordHeader': 'Discord database',
+      'sidebar.discordCount': '{matches} match(es) · {total} recognized games on Discord',
+      'sidebar.discordLoading': 'Searching Discord…',
+      'sidebar.discordAdded': 'Added',
+      'sidebar.discordMore': 'Showing {shown} of {total} matches'
     },
 
     'pt-BR': {
@@ -261,7 +271,17 @@
       'log.randomMinutes': 'Modo aleatório: informe um número de minutos entre 1 e 1440.',
       'log.randomCouldNotStart': 'Modo aleatório: {error}',
       'log.randomError': 'Erro no modo aleatório: {error}',
-      'log.randomCannotStart': 'não foi possível iniciar'
+      'log.randomCannotStart': 'não foi possível iniciar',
+
+      'app.startWithWindows': 'Iniciar com o Windows',
+      'app.startWithWindowsTitle': 'Abrir minimizado na bandeja do sistema quando o Windows iniciar',
+      'tray.open': 'Abrir',
+      'tray.quit': 'Fechar completamente',
+      'sidebar.discordHeader': 'Base do Discord',
+      'sidebar.discordCount': '{matches} resultado(s) · {total} jogos reconhecidos no Discord',
+      'sidebar.discordLoading': 'Buscando no Discord…',
+      'sidebar.discordAdded': 'Adicionado',
+      'sidebar.discordMore': 'Mostrando {shown} de {total} resultados'
     },
 
     es: {
@@ -383,7 +403,17 @@
       'log.randomMinutes': 'Modo aleatorio: introduce un número de minutos entre 1 y 1440.',
       'log.randomCouldNotStart': 'Modo aleatorio: {error}',
       'log.randomError': 'Error del modo aleatorio: {error}',
-      'log.randomCannotStart': 'no se pudo iniciar'
+      'log.randomCannotStart': 'no se pudo iniciar',
+
+      'app.startWithWindows': 'Iniciar con Windows',
+      'app.startWithWindowsTitle': 'Abrir minimizado en la bandeja del sistema al iniciar Windows',
+      'tray.open': 'Abrir',
+      'tray.quit': 'Cerrar completamente',
+      'sidebar.discordHeader': 'Base de Discord',
+      'sidebar.discordCount': '{matches} resultado(s) · {total} juegos reconocidos en Discord',
+      'sidebar.discordLoading': 'Buscando en Discord…',
+      'sidebar.discordAdded': 'Añadido',
+      'sidebar.discordMore': 'Mostrando {shown} de {total} resultados'
     }
   };
 

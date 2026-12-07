@@ -18,6 +18,10 @@
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><line x1="2" y1="12" x2="22" y2="12"></line><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path></svg>
         <select id="langSelect" aria-label="Language"></select>
       </label>
+      <label class="tray-setting" data-i18n-title="app.startWithWindowsTitle" title="Start with Windows minimized to tray">
+        <input type="checkbox" id="startWithWindows" />
+        <span data-i18n="app.startWithWindows">Start with Windows</span>
+      </label>
       <div class="window-controls">
         <button class="win-btn" id="minBtn" aria-label="Minimize">—</button>
         <button class="win-btn close" id="closeBtn" aria-label="Close">✕</button>
@@ -41,7 +45,10 @@
           <span id="randomBtnText" data-i18n="sidebar.random">Random Mode</span>
         </button>
       </div>
-      <div class="game-list-container" id="gameList"></div>
+      <div class="game-list-container" id="gameList">
+        <div id="libraryList"></div>
+        <div id="discordResults" class="discord-results"></div>
+      </div>
 
       <div class="sidebar-footer">
         <div class="credits">
@@ -253,6 +260,7 @@
   </div>
 
   <script src="i18n.js"></script>
+  <script src="../search.js"></script>
   <script src="renderer.js"></script>
 </body>
 </html>

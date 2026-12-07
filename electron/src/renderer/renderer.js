@@ -22,6 +22,7 @@ function t(key, params) {
 const starSvg = `<svg width="16" height="16" fill="currentColor" viewBox="0 0 24 24"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/></svg>`;
 
 let myGames = [];
+let myGamesLoaded = false;
 let selectedGame = null;
 let runningGames = new Set();
 
@@ -262,22 +263,168 @@ function setHeroIcon(game) {
 const MAIN_LIST_LIMIT = 500;
 const nameCollator = new Intl.Collator();
 
+function renderListSkeleton(container, count = 6) {
+  if (!container) return;
+  for (let i = 0; i < count; i++) {
+    const div = document.createElement('div');
+    div.className = 'skeleton-item skeleton-row';
+    div.setAttribute('aria-hidden', 'true');
+    div.innerHTML = '<span class="skeleton skeleton-circle"></span><span class="skeleton skeleton-line skeleton-line-wide"></span>';
+    container.appendChild(div);
+  }
+}
+
+function renderModalSkeleton(container, count = 8) {
+  if (!container) return;
+  for (let i = 0; i < count; i++) {
+    const div = document.createElement('div');
+    div.className = 'skeleton-item skeleton-modal';
+    div.setAttribute('aria-hidden', 'true');
+    div.innerHTML = '<span class="skeleton skeleton-circle"></span><span class="skeleton-lines"><span class="skeleton skeleton-line skeleton-line-wide"></span><span class="skeleton skeleton-line"></span></span><span class="skeleton skeleton-pill"></span>';
+    container.appendChild(div);
+  }
+}
+
+function clearSkeletons(container) {
+  if (!container) return;
+  container.querySelectorAll('.skeleton-item').forEach(n => n.remove());
+}
+
+const gameMatches = (game, term) => {
+  const search = (typeof window !== 'undefined' && window.DiscordSearch) || globalThis.DiscordSearch;
+  if (search && typeof search.matchesGameQuery === 'function') return search.matchesGameQuery(game, term);
+  return String(game?.name || '').toLowerCase().includes(String(term || '').toLowerCase());
+};
+
+const discordResultsEl = document.getElementById('discordResults');
+const DISCORD_SIDEBAR_LIMIT = 50;
+let discordSearchSeq = 0;
+let discordSearchTimer = null;
+
+function clearDiscordResults() {
+  discordSearchSeq++;
+  if (discordResultsEl) {
+    discordResultsEl.innerHTML = '';
+    discordResultsEl.setAttribute('aria-busy', 'false');
+  }
+}
+
+function scheduleDiscordSearch(filter) {
+  if (discordSearchTimer) window.clearTimeout(discordSearchTimer);
+  const term = String(filter || '').trim();
+  if (!discordResultsEl) return;
+  if (!term) { clearDiscordResults(); return; }
+  discordSearchTimer = window.setTimeout(() => { renderDiscordResults(term); }, 200);
+}
+
+async function renderDiscordResults(term) {
+  if (!discordResultsEl || !launcherApi || !launcherApi.getDatabaseGames) return;
+  const seq = ++discordSearchSeq;
+
+  discordResultsEl.setAttribute('aria-busy', 'true');
+  discordResultsEl.innerHTML = '';
+  const loadingHeader = document.createElement('div');
+  loadingHeader.className = 'discord-header';
+  loadingHeader.textContent = t('sidebar.discordLoading');
+  discordResultsEl.appendChild(loadingHeader);
+  renderListSkeleton(discordResultsEl, 4);
+
+  let page = null;
+  try {
+    page = await launcherApi.getDatabaseGames(term, 0, DISCORD_SIDEBAR_LIMIT, { recognizedOnly: true });
+  } catch {
+    page = null;
+  }
+
+  if (seq !== discordSearchSeq) return;
+  clearSkeletons(discordResultsEl);
+  discordResultsEl.innerHTML = '';
+
+  if (!page || !Array.isArray(page.items)) {
+    const err = document.createElement('div');
+    err.className = 'list-note';
+    err.textContent = t('modal.dbNotReady', { error: '' });
+    discordResultsEl.appendChild(err);
+    discordResultsEl.setAttribute('aria-busy', 'false');
+    return;
+  }
+
+  const totalRecognized = Number.isFinite(page.totalRecognized) ? page.totalRecognized : 0;
+  const totalMatches = Number.isFinite(page.totalMatches) ? page.totalMatches : page.items.length;
+
+  const header = document.createElement('div');
+  header.className = 'discord-header';
+  header.textContent = t('sidebar.discordCount', { shown: page.items.length, matches: totalMatches, total: totalRecognized });
+  discordResultsEl.appendChild(header);
+
+  const divider = document.createElement('div');
+  divider.className = 'discord-subheader';
+  divider.textContent = t('sidebar.discordHeader');
+  discordResultsEl.appendChild(divider);
+
+  const addedKey = (a, b) => `${a}::${b}`;
+  const addedSet = new Set(myGames.map(g => addedKey(String(g.appId || ''), String(g.exe || ''))));
+
+  for (const game of page.items) {
+    const isAdded = addedSet.has(addedKey(String(game.id || ''), String(game.exe || '')));
+    const div = document.createElement('div');
+    div.className = `modal-item discord-item${isAdded ? ' is-added' : ''}`;
+    div.innerHTML = `
+      <div class="modal-item-info">
+        <span class="modal-item-name">${escapeHtml(game.name)}</span>
+        <span class="modal-item-exe">${escapeHtml(game.exe)}</span>
+      </div>
+      <div class="modal-item-add">${escapeHtml(isAdded ? t('sidebar.discordAdded') : t('modal.add'))}</div>
+    `;
+    const iconEl = createIconEl({ appId: game.id, name: game.name });
+    div.insertBefore(iconEl, div.firstChild);
+    watchIcon(sidebarIconObserver, iconEl);
+
+    if (!isAdded) {
+      div.addEventListener('click', async () => {
+        const installed = await launcherApi.addGame(game);
+        log(t('log.installed', { name: installed.name }), 'log-success');
+        await refreshMyGames();
+        scheduleDiscordSearch(searchInput.value);
+      });
+    }
+
+    discordResultsEl.appendChild(div);
+  }
+
+  if (totalMatches > page.items.length) {
+    const note = document.createElement('div');
+    note.className = 'list-note';
+    note.textContent = t('sidebar.discordMore', { shown: page.items.length, total: totalMatches });
+    discordResultsEl.appendChild(note);
+  }
+
+  discordResultsEl.setAttribute('aria-busy', 'false');
+}
+
 function renderMainList(filter = '') {
-  gameListEl.innerHTML = '';
+  const listEl = document.getElementById('libraryList') || gameListEl;
+  listEl.innerHTML = '';
 
   if (sidebarIconObserver) sidebarIconObserver.disconnect();
   sidebarIconObserver = createIconObserver(gameListEl);
+
+  if (!myGamesLoaded) {
+    renderListSkeleton(listEl, 6);
+    gameListEl.setAttribute('aria-busy', 'true');
+    return;
+  }
+  gameListEl.setAttribute('aria-busy', 'false');
 
   const sortedGames = [...myGames].sort((a, b) => {
     if (a.isFavorite === b.isFavorite) return nameCollator.compare(a.name, b.name);
     return a.isFavorite ? -1 : 1;
   });
 
-  const term = filter.toLowerCase();
   let matched = 0;
   let shown = 0;
   for (const game of sortedGames) {
-    if (!game.name.toLowerCase().includes(term)) continue;
+    if (!gameMatches(game, filter)) continue;
 
     matched += 1;
     if (shown >= MAIN_LIST_LIMIT) continue;
@@ -310,14 +457,14 @@ function renderMainList(filter = '') {
       openGameContextMenu(game, e.clientX, e.clientY);
     });
 
-    gameListEl.appendChild(div);
+    listEl.appendChild(div);
   }
 
   if (matched > shown) {
     const note = document.createElement('div');
     note.className = 'list-note';
     note.textContent = t('sidebar.listNote', { shown, matched });
-    gameListEl.appendChild(note);
+    listEl.appendChild(note);
   }
 }
 
@@ -622,16 +769,30 @@ function promptDetectionWarning() {
 async function renderNextModalPage() {
   if (modalState.loading) return;
   modalState.loading = true;
+  modalListEl.setAttribute('aria-busy', 'true');
+
+  const requestOffset = modalState.offset;
+  const firstPage = requestOffset === 0;
+  if (firstPage) {
+    clearSkeletons(modalListEl);
+    renderModalSkeleton(modalListEl, 8);
+  } else {
+    renderModalSkeleton(modalListEl, 2);
+  }
 
   let page;
   try {
-    page = await launcherApi.getDatabaseGames(modalState.filter, modalState.offset, modalState.limit);
+    page = await launcherApi.getDatabaseGames(modalState.filter, requestOffset, modalState.limit);
   } catch (e) {
+    clearSkeletons(modalListEl);
+    modalListEl.setAttribute('aria-busy', 'false');
     modalState.loading = false;
     modalListEl.innerHTML = `<div style="padding:20px; text-align:center;">${escapeHtml(t('modal.dbNotReady', { error: String(e.message || e) }))}</div>`;
       updateDetailsPanel();
     return;
   }
+
+  clearSkeletons(modalListEl);
 
   const frag = document.createDocumentFragment();
   const items = Array.isArray(page?.items) ? page.items : [];
@@ -677,18 +838,21 @@ async function renderNextModalPage() {
 
   modalListEl.appendChild(frag);
 
+  modalState.hasMore = Boolean(page?.hasMore);
+
   const hasAnyRows = modalListEl.querySelector('.modal-item') != null;
-  if (!hasAnyRows && modalState.offset === 0) {
+  if (!hasAnyRows && firstPage && !modalState.hasMore) {
     modalListEl.innerHTML = `<div style="padding:20px; text-align:center;">${escapeHtml(t('modal.noResults'))}</div>`;
   }
 
-  modalState.hasMore = Boolean(page?.hasMore);
   modalState.offset += Number.isFinite(page?.items?.length) ? page.items.length : items.length;
+  modalListEl.setAttribute('aria-busy', 'false');
   modalState.loading = false;
 }
 
 async function refreshMyGames() {
   myGames = await launcherApi.getMyGames();
+  myGamesLoaded = true;
   renderMainList(searchInput.value);
 
   // Empty state by default
@@ -751,7 +915,7 @@ launchBtn.addEventListener('click', async () => {
 
 document.getElementById('openAddModalBtn').onclick = openModal;
 document.getElementById('closeModalBtn').onclick = closeModal;
-searchInput.addEventListener('input', (e) => renderMainList(e.target.value));
+searchInput.addEventListener('input', (e) => { renderMainList(e.target.value); scheduleDiscordSearch(e.target.value); });
 const onModalSearch = debounce((value) => resetAndRenderModal(value), 200);
 modalSearchInput.addEventListener('input', (e) => onModalSearch(e.target.value));
 
@@ -1198,6 +1362,19 @@ const minBtn = document.getElementById('minBtn');
 const closeBtn = document.getElementById('closeBtn');
 minBtn.addEventListener('click', () => launcherApi.minimize());
 closeBtn.addEventListener('click', () => launcherApi.close());
+
+const startWithWindowsEl = document.getElementById('startWithWindows');
+if (startWithWindowsEl && launcherApi.getStartWithWindows) {
+  launcherApi.getStartWithWindows().then((enabled) => { startWithWindowsEl.checked = enabled === true; }).catch(() => {});
+  startWithWindowsEl.addEventListener('change', async () => {
+    const enabled = startWithWindowsEl.checked;
+    try {
+      await launcherApi.setStartWithWindows(enabled);
+    } catch {
+      startWithWindowsEl.checked = !enabled;
+    }
+  });
+}
 
 launcherApi.onGameExited((payload = {}) => {
   const exitedKey = payload && payload.gameKey ? String(payload.gameKey) : '';

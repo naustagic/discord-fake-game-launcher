@@ -17,6 +17,8 @@ the first time and you can change it any time with the language selector in the 
 
 **Developer:** saralapia
 
+![Splash screen of Discord Fake Game Launcher](docs/images/splash.png)
+
 ## Contents
 
 - [How it works](#how-it-works)
@@ -26,8 +28,11 @@ the first time and you can change it any time with the language selector in the 
 - [Add popular games pack](#add-popular-games-pack)
 - [Add ALL recognized games](#add-all-recognized-games)
 - [Game icons](#game-icons)
+- [Splash screen and startup](#splash-screen-and-startup)
+- [Disk space & temporary files](#disk-space--temporary-files)
 - [Fake game window](#fake-game-window)
 - [Build](#build)
+- [Updating the splash artwork](#updating-the-splash-artwork)
 - [Releasing a new version](#releasing-a-new-version)
 - [Credits](#credits)
 
@@ -47,12 +52,14 @@ as the **fake game** when it runs from a subfolder inside `games/`.
 
 ## Features
 
-- Search Discord's full list of detectable games and add them to your library.
+- Search Discord's full list of detectable games (with accent-insensitive matching, acronyms, typo tolerance, and executable/ID search) and add them to your library.
 - Launch several fake games at the same time, mark favorites and create desktop shortcuts.
 - **Add ALL recognized games** with one click, or the **popular games pack**.
 - **Random Mode**: rotates through random games every X minutes.
-- Game **icons** from Discord, shown in the list, in the details header and in the Add Game window.
+- Game **icons** from Discord, shown in the list, in the details header, in the Add Game window, and on the splash screen.
 - Each fake game opens a small themed window (needed for Discord to recognize it) with the game icon; closing it asks for confirmation.
+- **System tray & startup**: minimize to the system tray, optional "Start with Windows" (`--minimized` starts directly in the tray without showing the splash), and single-instance lock that focuses the existing window on repeated launches.
+- **Safe shutdown & installer**: uncaught errors terminate running dummy games cleanly before exiting, `safeSend` guards closed windows, and the NSIS installer rejects invalid saved install paths (such as `C:\Program` -> `$PROGRAMFILES64\Discord Fake Game Launcher`) while closing tray instances cleanly on upgrades.
 - Modern dark interface in **pt-BR, en and es**.
 - **Automatic update notice**: when you publish a new version, users are told and update with one click.
 
@@ -131,9 +138,31 @@ find any other one.
 
 ## Game icons
 
-Games show their Discord icon in the sidebar, in the details header and in the Add Game window. Icons are
-loaded from Discord's CDN only for the games that are on screen and are kept in memory only, nothing is
-saved to disk. If a game has no icon (or you are offline) its first letter is shown instead.
+Games show their Discord icon in the sidebar, in the details header and in the Add Game window. Library icons are loaded from Discord's CDN only for the games that are on screen and are kept in memory only, nothing is saved to disk. If a game has no icon (or you are offline) its first letter is shown instead.
+
+> [!NOTE]
+> Game icons and logos displayed in the UI or splash screen belong to their respective copyright and trademark owners.
+
+## Splash screen and startup
+
+- **Installed & dev (`npm start`)**: opens a frameless splash window aligned with the main window (`1100x700`, clamped to fit smaller screens), featuring a popular-games mosaic, a determinate progress bar, smooth fade-in/fade-out, `Dev: SaraLapia`, and the dynamic app version (`app.getVersion()`).
+- **Minimum display & safety**: stays visible for at least `4500 ms` (`SPLASH_MIN_VISIBLE_MS`) while the main window loads in parallel, with a `20 s` safety timeout and immediate close if loading fails.
+- **Offline & cache**: first launch uses a bundled mosaic background (`splash-bg.jpg`), while background lookups cache popular icons in `%APPDATA%/discord-fake-game-launcher-ui/splash-icon-cache` for subsequent launches.
+- **Portable build**: the NSIS portable wrapper displays `build/splash.bmp` during extraction and skips the Electron HTML splash so there is no double-splash jump.
+- **Tray & single instance**: launching with `--minimized` / `--start-minimized` skips the splash and starts in the tray; launching a second instance focuses the existing window once ready.
+
+## Disk space & temporary files
+
+- **Required space**:
+  - **Installer (`Setup.exe`)**: ~420.0 MB free on the `TEMP` drive (`app-64.7z` + temporary extraction) and ~333.0 MB on the destination drive.
+  - **Smart installer**: on fresh installs, a drive selection screen lists all fixed local drives with free space (`MB`/`GB`) before choosing the folder. If the `TEMP` drive is low on space, the installer asks for confirmation and automatically redirects temporary extraction to another writable fixed drive (`<Drive>:\DFGL-Setup-Temp\<id>`) and cleans it up when finished.
+  - **Standalone `.zip`**: extracts once directly to any drive without using Windows `TEMP`.
+  - **Portable (`.exe`)**: uses the Windows `TEMP` folder on each launch (~615 MB peak free space on `TEMP`).
+- **App data**: library, settings and icon cache always stay in `%APPDATA%/discord-fake-game-launcher-ui` (stable across both installed and portable runs; ensure `C:` keeps minimal free space for settings).
+- **Advanced (Portable with `C:` full)**: you can point `TEMP` and `TMP` to another drive before running the portable `.exe`:
+  - PowerShell: `$env:TEMP="D:\Temp"; $env:TMP="D:\Temp"; .\Discord-Fake-Game-Launcher-0.1.0-portable.exe`
+  - CMD: `set TEMP=D:\Temp && set TMP=D:\Temp && Discord-Fake-Game-Launcher-0.1.0-portable.exe`
+- **Cleaning old leftovers**: if the portable or installer is force-killed or interrupted mid-extraction, `ns*.tmp` folders may remain in `%TEMP%`. With the app, installer and portable closed, you can remove old `ns*.tmp` folders from `%TEMP%` safely.
 
 ## Fake game window
 
@@ -175,7 +204,19 @@ dotnet build ./src/DummyGame/DummyGame.csproj -c Release
 The installer will be created in `electron/dist/`.
 
 The **.NET Build** workflow (`.github/workflows/dotnet.yml`) does all of this on every push and uploads the
-installer as an artifact.
+installer as an artifact. During `npm run dist`, `electron/scripts/generate-splash-bmp.js` stamps the current
+`package.json` version onto `electron/build/splash-bg.bmp` in pure Node (no network or Electron required in CI)
+with an automatic pure-Node fallback if the base BMP is missing.
+
+## Updating the splash artwork
+
+To refresh `electron/build/splash-bg.bmp` and `electron/src/assets/splash-bg.jpg` locally using Discord's latest
+popular game icons:
+
+```bash
+cd electron
+npm run splash:generate
+```
 
 ## Releasing a new version
 

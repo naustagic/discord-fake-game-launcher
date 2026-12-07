@@ -1,0 +1,300 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' file: data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline';" />
+  <title>Discord Fake Game Launcher</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #141526;
+      color: #eef0ff;
+      font-family: 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    .splash {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: radial-gradient(circle at 50% 44%, #1d2142 0%, #141526 68%, #0d0f1c 100%);
+      border: 1px solid rgba(124, 108, 255, 0.38);
+      box-shadow: inset 0 0 0 1px rgba(62, 166, 255, 0.14);
+      opacity: 0;
+      transition: opacity 300ms ease-out;
+    }
+    .splash.is-visible {
+      opacity: 1;
+    }
+    .splash.is-fading-out {
+      opacity: 0;
+      transition: opacity 450ms ease-in;
+    }
+    .bg-packed {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      opacity: 0.92;
+      pointer-events: none;
+    }
+    .mosaic {
+      position: absolute;
+      inset: -18px;
+      display: grid;
+      grid-template-columns: repeat(var(--cols, 8), 1fr);
+      grid-template-rows: repeat(var(--rows, 5), 1fr);
+      gap: 14px;
+      padding: 18px;
+      transform: rotate(-2deg) scale(1.04);
+      filter: saturate(1.14);
+      opacity: 0.62;
+    }
+    .tile {
+      border-radius: 16px;
+      background: linear-gradient(145deg, rgba(124, 108, 255, 0.18), rgba(62, 166, 255, 0.12));
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+    }
+    .tile img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    .tile svg {
+      width: 44px;
+      height: 44px;
+      opacity: 0.82;
+    }
+    .vignette {
+      position: absolute;
+      inset: 0;
+      background:
+        radial-gradient(ellipse at 50% 48%, rgba(16, 18, 34, 0.56) 0%, rgba(12, 14, 28, 0.80) 58%, rgba(8, 10, 20, 0.94) 100%),
+        linear-gradient(180deg, rgba(124, 108, 255, 0.10) 0%, rgba(14, 16, 30, 0.22) 50%, rgba(62, 166, 255, 0.10) 100%);
+    }
+    .center {
+      position: relative;
+      z-index: 2;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 32px 48px 48px;
+      text-align: center;
+    }
+    .badge {
+      padding: 20px 42px;
+      border-radius: 18px;
+      background: rgba(13, 15, 28, 0.82);
+      border: 1px solid rgba(124, 108, 255, 0.45);
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65), 0 0 38px rgba(124, 108, 255, 0.25);
+      backdrop-filter: blur(10px);
+    }
+    .title {
+      font-size: clamp(26px, 3.6vw, 40px);
+      font-weight: 800;
+      letter-spacing: 0.4px;
+      line-height: 1.18;
+      color: #ffffff;
+      text-shadow: 0 2px 18px rgba(124, 108, 255, 0.6);
+    }
+    .progress-track {
+      margin-top: 26px;
+      width: min(380px, 68vw);
+      height: 7px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.10);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      overflow: hidden;
+      box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.45);
+    }
+    .progress-fill {
+      position: relative;
+      width: 10%;
+      height: 100%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #7c6cff 0%, #5b8cff 52%, #3ea6ff 100%);
+      box-shadow: 0 0 16px rgba(124, 108, 255, 0.65), 0 0 8px rgba(62, 166, 255, 0.45);
+      transition: width 260ms cubic-bezier(0.22, 1, 0.36, 1);
+      overflow: hidden;
+    }
+    .progress-fill::after {
+      content: '';
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.42) 50%, transparent 100%);
+      transform: translateX(-100%);
+      animation: shimmer 1.6s ease-in-out infinite;
+    }
+    @keyframes shimmer {
+      0% { transform: translateX(-100%); }
+      100% { transform: translateX(100%); }
+    }
+    .footer {
+      position: absolute;
+      left: 24px;
+      right: 24px;
+      bottom: 18px;
+      z-index: 3;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: clamp(12px, 1.3vw, 14px);
+      font-weight: 600;
+      color: #b4b9e0;
+      text-shadow: 0 1px 6px rgba(0, 0, 0, 0.9);
+    }
+    .version {
+      color: #8bc8ff;
+      font-variant-numeric: tabular-nums;
+    }
+    .bg-only .center,
+    .bg-only .footer {
+      display: none;
+    }
+    .is-static .progress-fill {
+      transition: none;
+    }
+    .is-static .progress-fill::after {
+      animation: none;
+      display: none;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .splash,
+      .splash.is-fading-out,
+      .progress-fill {
+        transition-duration: 0.01ms;
+      }
+      .progress-fill::after {
+        animation: none;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div id="root" class="splash">
+    <img id="bgPacked" class="bg-packed" src="../assets/splash-bg.jpg" alt="" />
+    <div id="mosaic" class="mosaic"></div>
+    <div class="vignette"></div>
+    <div class="center">
+      <div class="badge">
+        <div class="title">Discord Fake Game Launcher</div>
+      </div>
+      <div class="progress-track">
+        <div id="progressFill" class="progress-fill"></div>
+      </div>
+    </div>
+    <div class="footer">
+      <span>Dev: SaraLapia</span>
+      <span id="version" class="version"></span>
+    </div>
+  </div>
+  <script>
+    (function () {
+      const SVGS = {
+        gamepad: '<svg viewBox="0 0 24 24" fill="none" stroke="#9d92ff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="5"/><path d="M6 12h4M8 10v4"/><circle cx="15.5" cy="11" r="1" fill="#3ea6ff"/><circle cx="17.5" cy="13" r="1" fill="#3ea6ff"/></svg>',
+        keyboard: '<svg viewBox="0 0 24 24" fill="none" stroke="#6ec1ff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M6 14h12"/></svg>',
+        trophy: '<svg viewBox="0 0 24 24" fill="none" stroke="#ffd166" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0V4z"/><path d="M7 5H4v2a3 3 0 0 0 3 3M17 5h3v2a3 3 0 0 1-3 3"/></svg>',
+        headset: '<svg viewBox="0 0 24 24" fill="none" stroke="#5ce1e6" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 14v-2a9 9 0 0 1 18 0v2"/><rect x="2" y="13" width="4" height="6" rx="2"/><rect x="18" y="13" width="4" height="6" rx="2"/></svg>',
+        sword: '<svg viewBox="0 0 24 24" fill="none" stroke="#ff7aa2" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 17.5 3 6V3h3l11.5 11.5M13 19l6-6M16 16l4 4M19 21l2-2"/></svg>'
+      };
+      const ORDER = ['gamepad', 'keyboard', 'trophy', 'headset', 'sword'];
+
+      const root = document.getElementById('root');
+      const bgPacked = document.getElementById('bgPacked');
+      const mosaic = document.getElementById('mosaic');
+      const progressFill = document.getElementById('progressFill');
+      const versionEl = document.getElementById('version');
+
+      const params = new URLSearchParams(window.location.search);
+      const cols = Math.max(4, Math.min(12, Number(params.get('cols')) || 8));
+      const rows = Math.max(3, Math.min(8, Number(params.get('rows')) || 5));
+      mosaic.style.setProperty('--cols', String(cols));
+      mosaic.style.setProperty('--rows', String(rows));
+
+      if (params.get('bgOnly') === '1') root.classList.add('bg-only');
+      if (params.get('static') === '1') root.classList.add('is-static');
+
+      let currentPct = 10;
+      function setProgress(pct) {
+        const clamped = Math.max(currentPct, Math.min(100, Number(pct) || 0));
+        currentPct = clamped;
+        if (progressFill) progressFill.style.width = clamped + '%';
+      }
+
+      window.__setSplashProgress = setProgress;
+      window.__startSplashFadeOut = function () {
+        root.classList.add('is-fading-out');
+      };
+
+      if (params.has('p')) {
+        currentPct = 0;
+        setProgress(Number(params.get('p')) || 10);
+      }
+
+      if (versionEl) versionEl.textContent = params.get('v') || '';
+
+      let tiles = [];
+      try {
+        const raw = params.get('tiles');
+        if (raw) tiles = JSON.parse(raw);
+      } catch { tiles = []; }
+
+      const hasImages = Array.isArray(tiles) && tiles.some(t => t && t.kind === 'image' && t.src);
+      const forceNoPackedBg = params.get('noPackedBg') === '1';
+
+      if (bgPacked) {
+        bgPacked.onerror = () => { bgPacked.style.display = 'none'; };
+        if (forceNoPackedBg || hasImages) {
+          bgPacked.style.display = 'none';
+        }
+      }
+
+      if (hasImages) {
+        const total = cols * rows;
+        tiles.slice(0, total).forEach((tile, i) => {
+          const el = document.createElement('div');
+          el.className = 'tile';
+          const fallbackSvg = SVGS[tile?.icon] || SVGS[ORDER[i % ORDER.length]];
+          if (tile && tile.kind === 'image' && tile.src) {
+            const img = document.createElement('img');
+            img.alt = '';
+            img.src = tile.src;
+            img.onerror = () => { el.innerHTML = fallbackSvg; };
+            el.appendChild(img);
+          } else {
+            el.innerHTML = fallbackSvg;
+          }
+          mosaic.appendChild(el);
+        });
+      } else if (forceNoPackedBg) {
+        const total = cols * rows;
+        for (let i = 0; i < total; i++) {
+          const el = document.createElement('div');
+          el.className = 'tile';
+          el.innerHTML = SVGS[ORDER[i % ORDER.length]];
+          mosaic.appendChild(el);
+        }
+      }
+
+      // Fade in on next frame (or immediately when static capture)
+      if (params.get('static') === '1') {
+        root.classList.add('is-visible');
+      } else {
+        requestAnimationFrame(() => root.classList.add('is-visible'));
+      }
+    })();
+  </script>
+</body>
+</html>

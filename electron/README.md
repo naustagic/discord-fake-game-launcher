@@ -2,6 +2,8 @@
 
 This folder contains an Electron-based GUI for the existing .NET launcher logic.
 
+![Splash screen of Discord Fake Game Launcher](../docs/images/splash.png)
+
 ## Dev prerequisites
 
 - Node.js (LTS recommended)
@@ -23,7 +25,7 @@ npm run dev
 npm test
 ```
 
-Runs the unit tests for the pure logic (random mode, popular games matcher, library merge, game icons) and
+Runs the unit tests for the pure logic (random mode, popular games matcher, library merge, game icons, search, splash screen) and
 checks that the pt-BR / en / es translations have the same keys and that every key used by the UI exists.
 
 
@@ -33,7 +35,19 @@ checks that the pt-BR / en / es translations have the same keys and that every k
 npm run dist
 ```
 
-This produces an NSIS installer in `electron/dist/` that installs to Program Files and creates shortcuts.
+This produces an assisted NSIS installer (with drive selection, automatic `TEMP` drive redirection when needed, and space pre-check), a portable executable, and a standalone `.zip` in `electron/dist/`. During `npm run dist`,
+`scripts/generate-splash-bmp.js` stamps the `package.json` version onto `build/splash-bg.bmp` in pure Node (no
+network or Electron needed in CI) with a pure-Node fallback if the base BMP is missing, and `scripts/generate-space-nsh.js` writes `build/space-requirements.nsh`.
+
+## Refreshing the splash artwork
+
+```powershell
+npm run splash:generate
+```
+
+Refreshes `build/splash-bg.bmp` and `src/assets/splash-bg.jpg` locally using Discord's popular game icons.
+
+> Game icons belong to their respective copyright and trademark owners.
 
 ## Optional: portable build
 

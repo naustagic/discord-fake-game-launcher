@@ -16,9 +16,10 @@
     "sync:gamelist": "node ./scripts/sync-gamelist.js",
     "build:dummy": "dotnet build ../src/DummyGame/DummyGame.csproj -c Release",
     "build:launcher": "dotnet build ../src/Launcher/Launcher.csproj -c Release",
-    "dist": "electron-builder --win nsis --publish never",
-    "dist:portable": "electron-builder --win portable --publish never",
-    "dist:publish": "electron-builder --win nsis --publish always",
+    "splash:generate": "node ./scripts/generate-splash-bmp.js --generate-base",
+    "dist": "node ./scripts/clean-dist.js && node ./scripts/generate-splash-bmp.js && node ./scripts/generate-space-nsh.js && electron-builder --win nsis portable zip --publish never",
+    "dist:portable": "node ./scripts/clean-dist.js && node ./scripts/generate-splash-bmp.js && electron-builder --win portable --publish never",
+    "dist:publish": "node ./scripts/clean-dist.js && node ./scripts/generate-splash-bmp.js && node ./scripts/generate-space-nsh.js && electron-builder --win nsis portable zip --publish always",
     "test": "node --test"
   },
   "devDependencies": {
@@ -49,7 +50,9 @@
     ],
     "win": {
       "target": [
-        "nsis"
+        "nsis",
+        "portable",
+        "zip"
       ],
       "icon": "build/icon.ico"
     },
@@ -61,16 +64,22 @@
       }
     ],
     "nsis": {
-      "oneClick": true,
+      "oneClick": false,
       "perMachine": true,
       "allowElevation": true,
-      "createDesktopShortcut": true,
-      "createStartMenuShortcut": true,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": false,
+      "createStartMenuShortcut": false,
       "shortcutName": "Discord Fake Game Launcher",
       "installerIcon": "build/icon.ico",
       "uninstallerIcon": "build/icon.ico",
       "installerHeaderIcon": "build/icon.ico",
-      "artifactName": "Discord-Fake-Game-Launcher-Setup-${version}.${ext}"
+      "artifactName": "Discord-Fake-Game-Launcher-Setup-${version}.${ext}",
+      "include": "build/installer.nsh"
+    },
+    "portable": {
+      "artifactName": "Discord-Fake-Game-Launcher-${version}-portable.${ext}",
+      "splashImage": "build/splash.bmp"
     }
   }
 }

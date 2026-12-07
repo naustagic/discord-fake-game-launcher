@@ -7,7 +7,7 @@ contextBridge.exposeInMainWorld('launcherApi', {
 
   // Data
   syncGameList: () => ipcRenderer.invoke('launcher/syncGameList'),
-  getDatabaseGames: (filter, offset, limit) => ipcRenderer.invoke('launcher/getDatabaseGames', { filter, offset, limit }),
+  getDatabaseGames: (filter, offset, limit, options) => ipcRenderer.invoke('launcher/getDatabaseGames', { filter, offset, limit, recognizedOnly: options && options.recognizedOnly === true }),
   getMyGames: () => ipcRenderer.invoke('launcher/getMyGames'),
   addGame: (game) => ipcRenderer.invoke('launcher/addGame', game),
   toggleFavorite: (appId, exe) => ipcRenderer.invoke('launcher/toggleFavorite', { appId, exe }),
@@ -43,6 +43,10 @@ contextBridge.exposeInMainWorld('launcherApi', {
 
   // App info
   getAppVersion: () => ipcRenderer.invoke('app/getVersion'),
+
+  // Window / startup
+  getStartWithWindows: () => ipcRenderer.invoke('app/getStartWithWindows'),
+  setStartWithWindows: (enabled) => ipcRenderer.invoke('app/setStartWithWindows', enabled === true),
 
   // Updates
   checkForUpdates: () => ipcRenderer.invoke('update/check'),
